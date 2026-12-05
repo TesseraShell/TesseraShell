@@ -37,6 +37,13 @@ jobs:
           ref: main
           path: TesseraSettings
 
+      - name: Checkout TesseraDebloat
+        uses: actions/checkout@v4
+        with:
+          repository: TesseraShell/TesseraDebloat
+          ref: main
+          path: TesseraDebloat
+
       - name: Set release version
         id: version
         run: |
@@ -56,11 +63,12 @@ jobs:
           FLUTTER="$PWD/TesseraHome/sdk/bin/flutter"
           (cd TesseraHome && "$FLUTTER" analyze && "$FLUTTER" test)
           (cd TesseraSettings && "$FLUTTER" pub get && "$FLUTTER" analyze && "$FLUTTER" test)
+          (cd TesseraDebloat && "$FLUTTER" pub get && "$FLUTTER" analyze && "$FLUTTER" test)
 
       - name: Run installer safety tests
         run: |
-          cd TesseraShell
-          sh ./tests/test_install.sh
+          (cd TesseraShell && sh ./tests/test_install.sh)
+          (cd TesseraDebloat && sh ./tests/test_debloat.sh)
 
       - name: Build and verify release bundle
         run: |

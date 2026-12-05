@@ -148,16 +148,31 @@ make_bundle() {
     bad_snap="${2:-0}"
     rm -rf "$bdir"
     mkdir -p "$bdir/stage/home/lib" "$bdir/stage/home/data/flutter_assets" \
-        "$bdir/stage/settings/app/lib" "$bdir/stage/settings/app/data/flutter_assets"
+        "$bdir/stage/settings/app/lib" "$bdir/stage/settings/app/data/flutter_assets" \
+        "$bdir/stage/debloat/app/lib" "$bdir/stage/debloat/app/data/flutter_assets" \
+        "$bdir/stage/debloat/app/scripts" "$bdir/stage/debloat/service"
 
     hdr="$SNAPSHOT_HDR"
     [ "$bad_snap" = "1" ] && hdr="00000000000000000000000000000000wrong_features"
 
     write_elf "$bdir/stage/home/lib/libapp.so" 1 40 2 "$hdr"
     write_elf "$bdir/stage/settings/app/lib/libapp.so" 1 40 2 "$hdr"
+    write_elf "$bdir/stage/debloat/app/lib/libapp.so" 1 40 2 "$hdr"
     printf '{"flutter_framework_version":"3.22.2","runtime_mode":"release"}\n' > "$bdir/stage/home/data/flutter_assets/version.json"
     printf '{"flutter_framework_version":"3.22.2","runtime_mode":"release"}\n' > "$bdir/stage/settings/app/data/flutter_assets/version.json"
+    printf '{"flutter_framework_version":"3.22.2","runtime_mode":"release"}\n' > "$bdir/stage/debloat/app/data/flutter_assets/version.json"
     printf 'import QtQuick 2.12\n' > "$bdir/stage/settings/QuickSettingsRedirect.qml"
+    printf '{"id":"dev.grad.tesseradebloat","type":"flutter"}\n' > "$bdir/stage/debloat/app/appinfo.json"
+    printf '{"items":[]}\n' > "$bdir/stage/debloat/app/scripts/catalog.json"
+    printf '#!/bin/sh\nexit 0\n' > "$bdir/stage/debloat/app/scripts/debloat-ctl.sh"
+    printf '#!/bin/sh\nexit 0\n' > "$bdir/stage/debloat/app/scripts/early_boot.sh"
+    printf '{"name":"dev.grad.tesseradebloat.service"}\n' > "$bdir/stage/debloat/service/package.json"
+    printf '{"id":"dev.grad.tesseradebloat.service"}\n' > "$bdir/stage/debloat/service/services.json"
+    printf 'module.exports = {};\n' > "$bdir/stage/debloat/service/service.js"
+    printf '#!/bin/sh\nexit 0\n' > "$bdir/stage/debloat/service/run-service"
+    chmod 755 "$bdir/stage/debloat/app/scripts/debloat-ctl.sh" \
+        "$bdir/stage/debloat/app/scripts/early_boot.sh" \
+        "$bdir/stage/debloat/service/run-service"
     cp "$CTL_SRC" "$bdir/stage/tessera-ctl.sh"
     chmod 755 "$bdir/stage/tessera-ctl.sh"
 
@@ -259,11 +274,18 @@ b=$(make_bundle bundle_happy 0)
 
 if env PATH="$e/bin:$PATH" TESSERA_SYSROOT="$e/sysroot" \
     bash -s -- --bundle "$b/tessera-webos25-v1.0.0.tar.gz" < "$INSTALLER" >"$TMP_BASE/happy.out" 2>&1; then
+    dapp="$e/sysroot/media/developer/apps/usr/palm/applications/dev.grad.tesseradebloat"
+    dsvc="$e/sysroot/media/developer/apps/usr/palm/services/dev.grad.tesseradebloat.service"
+    ls2="$e/sysroot/var/luna-service2-dev"
     if grep -q "custom  $e/sysroot/usr/palm/applications/com.webos.app.home/lib/libapp.so" "$TMP_BASE/happy.out" &&
-       grep -q "custom  $e/sysroot/usr/palm/applications/com.palm.app.settings" "$TMP_BASE/happy.out"; then
-        pass "Valid webOS 25 install via piped bash"
+       grep -q "custom  $e/sysroot/usr/palm/applications/com.palm.app.settings" "$TMP_BASE/happy.out" &&
+       [ -f "$dapp/lib/libapp.so" ] &&
+       [ -x "$dsvc/run-service" ] &&
+       [ -f "$ls2/manifests.d/dev.grad.tesseradebloat.json" ] &&
+       grep -q '"appId": "dev.grad.tesseradebloat"' "$ls2/roles.d/dev.grad.tesseradebloat.app.json"; then
+        pass "Valid webOS 25 install via piped bash (Home + Settings + Debloat)"
     else
-        fail_case "Valid webOS 25 install did not mount expected targets: $(cat "$TMP_BASE/happy.out")"
+        fail_case "Valid webOS 25 install did not mount/stage expected targets: $(cat "$TMP_BASE/happy.out")"
     fi
 else
     fail_case "Valid webOS 25 install failed: $(cat "$TMP_BASE/happy.out")"
@@ -293,9 +315,12 @@ fi
 if env PATH="$e/bin:$PATH" TESSERA_SYSROOT="$e/sysroot" \
     sh "$INSTALLER" --uninstall >"$TMP_BASE/uninstall.out" 2>&1 &&
    [ ! -d "$e/sysroot/media/developer/tessera" ] &&
+   [ ! -d "$e/sysroot/media/developer/apps/usr/palm/applications/dev.grad.tesseradebloat" ] &&
+   [ ! -d "$e/sysroot/media/developer/apps/usr/palm/services/dev.grad.tesseradebloat.service" ] &&
+   [ ! -f "$e/sysroot/var/luna-service2-dev/manifests.d/dev.grad.tesseradebloat.json" ] &&
    [ ! -e "$e/sysroot/var/lib/tessera/boot.d/50-tessera-shell" ] &&
    [ ! -e "$e/sysroot/var/systemd/system/env/criu_remove_img.env" ]; then
-    pass "Uninstall removes payload and persistence hook"
+    pass "Uninstall removes Shell, Debloat, manifests, and persistence hook"
 else
     fail_case "Uninstall left artifacts behind"
 fi
@@ -304,8 +329,10 @@ e=$(make_env rollback)
 if env PATH="$e/bin:$PATH" TESSERA_SYSROOT="$e/sysroot" MOCK_MOUNT_FAIL_ON="com.palm.app.settings" \
     sh "$INSTALLER" --bundle "$b/tessera-webos25-v1.0.0.tar.gz" >"$TMP_BASE/rb.out" 2>&1; then
     fail_case "Mid-install mount failure should have exited non-zero"
-elif [ ! -s "$e/sysroot/proc/mounts" ] && [ ! -d "$e/sysroot/media/developer/tessera" ]; then
-    pass "Transactional rollback cleanly unmounts Home on mid-install Settings failure"
+elif [ ! -s "$e/sysroot/proc/mounts" ] &&
+     [ ! -d "$e/sysroot/media/developer/tessera" ] &&
+     [ ! -d "$e/sysroot/media/developer/apps/usr/palm/applications/dev.grad.tesseradebloat" ]; then
+    pass "Transactional rollback cleanly unmounts Home and removes Debloat on mid-install failure"
 else
     fail_case "Rollback left dirty state: mounts=$(cat "$e/sysroot/proc/mounts")"
 fi

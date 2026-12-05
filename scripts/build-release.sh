@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${1:-dev}"
 HOME_DIR="${TESSERA_HOME_DIR:-$ROOT/../TesseraHome}"
 SETTINGS_DIR="${TESSERA_SETTINGS_DIR:-$ROOT/../TesseraSettings}"
+DEBLOAT_DIR="${TESSERA_DEBLOAT_DIR:-$ROOT/../TesseraDebloat}"
 
 DIST="$ROOT/dist"
 STAGE="$ROOT/build/release-stage"
@@ -22,12 +23,16 @@ fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 [ -d "$HOME_DIR" ] || fail "TesseraHome directory not found at $HOME_DIR"
 [ -d "$SETTINGS_DIR" ] || fail "TesseraSettings directory not found at $SETTINGS_DIR"
+[ -d "$DEBLOAT_DIR" ] || fail "TesseraDebloat directory not found at $DEBLOAT_DIR"
 
 info "Building TesseraHome ($HOME_DIR)"
 (cd "$HOME_DIR" && ./scripts/build.sh)
 
 info "Building TesseraSettings ($SETTINGS_DIR)"
 (cd "$SETTINGS_DIR" && TESSERA_TOOLCHAIN_ROOT="${TESSERA_TOOLCHAIN_ROOT:-$HOME_DIR}" ./scripts/build.sh)
+
+info "Building TesseraDebloat ($DEBLOAT_DIR)"
+(cd "$DEBLOAT_DIR" && TESSERA_TOOLCHAIN_ROOT="${TESSERA_TOOLCHAIN_ROOT:-$HOME_DIR}" ./scripts/build.sh)
 
 verify_snapshot() {
     local lib="$1"
@@ -49,19 +54,27 @@ PY
         fail "snapshot header mismatch in $lib"
 }
 
-info "Verifying both armv7 soft-float AOT snapshots"
+info "Verifying all three armv7 soft-float AOT snapshots"
 verify_snapshot "$HOME_DIR/dist/lib/libapp.so"
 verify_snapshot "$SETTINGS_DIR/dist/app/lib/libapp.so"
+verify_snapshot "$DEBLOAT_DIR/dist/app/lib/libapp.so"
 
 info "Staging release payload"
 rm -rf "$STAGE"
-mkdir -p "$STAGE/home" "$STAGE/settings" "$DIST"
+mkdir -p "$STAGE/home" "$STAGE/settings" "$STAGE/debloat" "$DIST"
 
 cp -R "$HOME_DIR/dist/lib" "$STAGE/home/lib"
 cp -R "$HOME_DIR/dist/data" "$STAGE/home/data"
 
 cp -R "$SETTINGS_DIR/dist/app" "$STAGE/settings/app"
 cp "$SETTINGS_DIR/dist/QuickSettingsRedirect.qml" "$STAGE/settings/QuickSettingsRedirect.qml"
+
+cp -R "$DEBLOAT_DIR/dist/app" "$STAGE/debloat/app"
+cp -R "$DEBLOAT_DIR/dist/service" "$STAGE/debloat/service"
+chmod 755 \
+    "$STAGE/debloat/app/scripts/debloat-ctl.sh" \
+    "$STAGE/debloat/app/scripts/early_boot.sh" \
+    "$STAGE/debloat/service/run-service"
 
 cp "$ROOT/scripts/tessera-ctl.sh" "$STAGE/tessera-ctl.sh"
 chmod 755 "$STAGE/tessera-ctl.sh"

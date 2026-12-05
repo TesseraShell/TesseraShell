@@ -1,8 +1,8 @@
 # TesseraShell
 
-Complete custom shell bundle and fail-closed on-TV installer for [TesseraHome](https://github.com/TesseraShell/TesseraHome) and [TesseraSettings](https://github.com/TesseraShell/TesseraSettings) on rooted LG webOS 25 TVs.
+Complete custom shell bundle and fail-closed on-TV installer for [TesseraHome](https://github.com/TesseraShell/TesseraHome), [TesseraSettings](https://github.com/TesseraShell/TesseraSettings), and [TesseraDebloat](https://github.com/TesseraShell/TesseraDebloat) on rooted LG webOS 25 TVs.
 
-If you only want to install a single application instead of the full shell, see the standalone repositories for [TesseraHome](https://github.com/TesseraShell/TesseraHome) or [TesseraSettings](https://github.com/TesseraShell/TesseraSettings).
+If you only want to install a single application instead of the full shell, see the standalone repositories for [TesseraHome](https://github.com/TesseraShell/TesseraHome), [TesseraSettings](https://github.com/TesseraShell/TesseraSettings), or [TesseraDebloat](https://github.com/TesseraShell/TesseraDebloat).
 
 ## Install on webOS 25
 
@@ -20,7 +20,7 @@ ssh root@<tv-ip>
 curl -fsSL https://raw.githubusercontent.com/TesseraShell/TesseraShell/main/install.sh | sh
 ```
 
-By default, TesseraShell installs into `/media/developer/tessera` and mounts over stock Home and Settings for the current session only. Rebooting the TV restores stock webOS.
+By default, TesseraShell installs into `/media/developer/tessera`, mounts over stock Home and Settings for the current session only (rebooting restores stock Home and Settings unless `--persist` is used), and installs TesseraDebloat (`dev.grad.tesseradebloat`) and its root Luna service (`dev.grad.tesseradebloat.service`) into `/media/developer/apps`. Debloat rules remain in Stock mode until you apply a profile inside the app.
 
 ### Options
 
@@ -50,7 +50,7 @@ Before downloading or writing anything, `install.sh` verifies every invariant be
 4. Userspace ABI is 32-bit little-endian ARM ELF (verified on `/usr/bin/luna-send`).
 5. Required system utilities (`luna-send`, `mount`, `umount`, `systemctl`, `pkill`, `pgrep`, `tar`, `gzip`, `sha256sum` or `openssl`, `curl` or `wget`) are present.
 6. If running inside a private mount namespace, `nsenter` is present.
-7. `/media/developer` exists, is writable, and has at least 48 MB free.
+7. `/media/developer` and `/var` exist, are writable, and `/media/developer` has at least 64 MB free.
 8. `/usr/lib/flutter/3.22.2/release` exists.
 9. Stock targets (`com.webos.app.home`, `com.palm.app.settings`, `QuickSettings.qml`, and the three webOS Flutter plugin `.so` files) exist.
 10. Stock `com.webos.app.home/lib/libapp.so` is a 32-bit ARM soft-float ELF whose Dart VM snapshot hash and feature flags match the prebuilt binaries.
@@ -72,7 +72,7 @@ sh /media/developer/tessera/tessera-ctl.sh disable-persist && sh /media/develope
 
 ## Building a release archive locally
 
-Requires sibling checkouts of `TesseraHome` and `TesseraSettings` (with Flutter 3.22.2 set up via `TesseraHome/scripts/setup.sh`):
+Requires sibling checkouts of `TesseraHome`, `TesseraSettings`, and `TesseraDebloat` (with Flutter 3.22.2 set up via `TesseraHome/scripts/setup.sh`):
 
 ```sh
 ./scripts/build-release.sh v1.0.0

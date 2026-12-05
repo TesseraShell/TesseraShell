@@ -262,6 +262,11 @@ show_status() {
             printf 'stock   %s\n' "$tgt"
         fi
     done
+    if [ -f "$SYSROOT/media/developer/apps/usr/palm/applications/dev.grad.tesseradebloat/lib/libapp.so" ]; then
+        printf 'app     dev.grad.tesseradebloat (installed)\n'
+    else
+        printf 'app     dev.grad.tesseradebloat (not installed)\n'
+    fi
     if [ -x "$BOOT_HOOK" ] && [ -f "$CRIU_ENV" ]; then
         printf 'persist enabled (%s)\n' "$BOOT_HOOK"
     else

@@ -7,6 +7,13 @@ SYSROOT="${TESSERA_SYSROOT:-}"
 INSTALL_DIR="$SYSROOT/media/developer/tessera"
 STAGING_DIR=""
 
+DEBLOAT_APP_ID="dev.grad.tesseradebloat"
+DEBLOAT_SERVICE_ID="dev.grad.tesseradebloat.service"
+DEBLOAT_APP_DIR="$SYSROOT/media/developer/apps/usr/palm/applications/$DEBLOAT_APP_ID"
+DEBLOAT_SVC_DIR="$SYSROOT/media/developer/apps/usr/palm/services/$DEBLOAT_SERVICE_ID"
+DEBLOAT_PKG_DIR="$SYSROOT/media/developer/apps/usr/palm/packages/$DEBLOAT_APP_ID"
+LS2_DEV_DIR="$SYSROOT/var/luna-service2-dev"
+
 HOME_APP="$SYSROOT/usr/palm/applications/com.webos.app.home"
 HOME_TGT_LIB="$HOME_APP/lib/libapp.so"
 HOME_TGT_ASSETS="$HOME_APP/data/flutter_assets"
@@ -20,7 +27,7 @@ EXPECTED_SNAPSHOT_HASH="d20a1be77c3d3c41b2a5accaee1ce549"
 EXPECTED_SNAPSHOT_FEATURES="product no-code_comments no-dwarf_stack_traces_mode \
 no-lazy_dispatchers dedup_instructions no-tsan no-asserts arm linux \
 no-compressed-pointers null-safety"
-MIN_FREE_KB=49152
+MIN_FREE_KB=65536
 
 ACTION="install"
 PERSIST=0
@@ -215,6 +222,8 @@ preflight_checks() {
     dev_dir="$SYSROOT/media/developer"
     [ -d "$dev_dir" ] || refuse E_STORAGE_NOT_WRITABLE "missing writable storage directory $dev_dir"
     [ -w "$dev_dir" ] || refuse E_STORAGE_NOT_WRITABLE "$dev_dir is not writable"
+    [ -d "$SYSROOT/var" ] && [ -w "$SYSROOT/var" ] ||
+        refuse E_STORAGE_NOT_WRITABLE "$SYSROOT/var is not writable"
 
     avail_kb=$(df -k "$dev_dir" 2>/dev/null | awk 'END {print $(NF-2)}')
     case "$avail_kb" in
@@ -342,7 +351,211 @@ fetch_and_verify_bundle() {
     verify_snapshot_header "$EXTRACT_DIR/settings/app/lib/libapp.so" ||
         refuse E_BUNDLE_INVALID "bundle settings/app/lib/libapp.so snapshot header mismatch"
 
+    for req in \
+        debloat/app/appinfo.json \
+        debloat/app/lib/libapp.so \
+        debloat/app/data/flutter_assets/version.json \
+        debloat/app/scripts/catalog.json \
+        debloat/app/scripts/debloat-ctl.sh \
+        debloat/app/scripts/early_boot.sh \
+        debloat/service/package.json \
+        debloat/service/services.json \
+        debloat/service/service.js \
+        debloat/service/run-service; do
+        [ -f "$EXTRACT_DIR/$req" ] ||
+            refuse E_BUNDLE_INVALID "bundle is missing $req"
+    done
+    verify_arm32_elf "$EXTRACT_DIR/debloat/app/lib/libapp.so" softfp ||
+        refuse E_BUNDLE_INVALID "bundle debloat/app/lib/libapp.so is not a 32-bit ARM soft-float ELF"
+    verify_snapshot_header "$EXTRACT_DIR/debloat/app/lib/libapp.so" ||
+        refuse E_BUNDLE_INVALID "bundle debloat/app/lib/libapp.so snapshot header mismatch"
+    sh -n "$EXTRACT_DIR/debloat/app/scripts/debloat-ctl.sh" ||
+        refuse E_BUNDLE_INVALID "bundle debloat/app/scripts/debloat-ctl.sh failed syntax check"
+    sh -n "$EXTRACT_DIR/debloat/app/scripts/early_boot.sh" ||
+        refuse E_BUNDLE_INVALID "bundle debloat/app/scripts/early_boot.sh failed syntax check"
+    sh -n "$EXTRACT_DIR/debloat/service/run-service" ||
+        refuse E_BUNDLE_INVALID "bundle debloat/service/run-service failed syntax check"
+
     info "Bundle binary and snapshot verification passed"
+}
+
+register_debloat_manifests() {
+    mkdir -p \
+        "$LS2_DEV_DIR/services.d" \
+        "$LS2_DEV_DIR/roles.d" \
+        "$LS2_DEV_DIR/client-permissions.d" \
+        "$LS2_DEV_DIR/api-permissions.d" \
+        "$LS2_DEV_DIR/manifests.d"
+
+    cat > "$LS2_DEV_DIR/services.d/$DEBLOAT_SERVICE_ID.service" <<EOF
+[D-BUS Service]
+Name=$DEBLOAT_SERVICE_ID
+Exec=/media/developer/apps/usr/palm/services/$DEBLOAT_SERVICE_ID/run-service
+Type=dynamic
+EOF
+
+    cat > "$LS2_DEV_DIR/roles.d/$DEBLOAT_SERVICE_ID.role.json" <<EOF
+{
+  "appId": "$DEBLOAT_SERVICE_ID",
+  "type": "regular",
+  "trustLevel": "",
+  "allowedNames": ["$DEBLOAT_SERVICE_ID"],
+  "permissions": [
+    {
+      "service": "$DEBLOAT_SERVICE_ID",
+      "outbound": ["*"]
+    }
+  ]
+}
+EOF
+
+    cat > "$LS2_DEV_DIR/client-permissions.d/$DEBLOAT_SERVICE_ID.perm.json" <<EOF
+{
+  "$DEBLOAT_SERVICE_ID*": ["all"]
+}
+EOF
+
+    cat > "$LS2_DEV_DIR/api-permissions.d/$DEBLOAT_SERVICE_ID.api.json" <<EOF
+{
+  "$DEBLOAT_SERVICE_ID.group": [
+    "$DEBLOAT_SERVICE_ID/*"
+  ]
+}
+EOF
+
+    cat > "$LS2_DEV_DIR/roles.d/$DEBLOAT_APP_ID.app.json" <<EOF
+{
+  "appId": "$DEBLOAT_APP_ID",
+  "type": "regular",
+  "trustLevel": "",
+  "allowedNames": ["$DEBLOAT_APP_ID-*"],
+  "permissions": [
+    {
+      "service": "$DEBLOAT_APP_ID-*",
+      "outbound": ["*"]
+    }
+  ]
+}
+EOF
+
+    cat > "$LS2_DEV_DIR/client-permissions.d/$DEBLOAT_APP_ID.app.json" <<EOF
+{
+  "$DEBLOAT_APP_ID-*": ["all", "public", "$DEBLOAT_SERVICE_ID.group"]
+}
+EOF
+
+    cat > "$LS2_DEV_DIR/manifests.d/$DEBLOAT_APP_ID.json" <<EOF
+{
+  "id": "$DEBLOAT_APP_ID",
+  "version": "1.0.0",
+  "roleFiles": [
+    "/var/luna-service2-dev/roles.d/$DEBLOAT_APP_ID.app.json",
+    "/var/luna-service2-dev/roles.d/$DEBLOAT_SERVICE_ID.role.json"
+  ],
+  "serviceFiles": [
+    "/var/luna-service2-dev/services.d/$DEBLOAT_SERVICE_ID.service"
+  ],
+  "clientPermissionFiles": [
+    "/var/luna-service2-dev/client-permissions.d/$DEBLOAT_APP_ID.app.json",
+    "/var/luna-service2-dev/client-permissions.d/$DEBLOAT_SERVICE_ID.perm.json"
+  ],
+  "apiPermissionFiles": [
+    "/var/luna-service2-dev/api-permissions.d/$DEBLOAT_SERVICE_ID.api.json"
+  ]
+}
+EOF
+}
+
+unregister_debloat_manifests() {
+    rm -f \
+        "$LS2_DEV_DIR/services.d/$DEBLOAT_SERVICE_ID.service" \
+        "$LS2_DEV_DIR/roles.d/$DEBLOAT_SERVICE_ID.role.json" \
+        "$LS2_DEV_DIR/roles.d/$DEBLOAT_APP_ID.app.json" \
+        "$LS2_DEV_DIR/client-permissions.d/$DEBLOAT_SERVICE_ID.perm.json" \
+        "$LS2_DEV_DIR/client-permissions.d/$DEBLOAT_APP_ID.app.json" \
+        "$LS2_DEV_DIR/api-permissions.d/$DEBLOAT_SERVICE_ID.api.json" \
+        "$LS2_DEV_DIR/manifests.d/$DEBLOAT_APP_ID.json"
+}
+
+scan_ls2_services() {
+    # ls-control reloads manifests without restarting ls-hubd (StartLimitAction=reboot)
+    if command -v ls-control >/dev/null 2>&1; then
+        ls-control scan-services >/dev/null 2>&1 || true
+    fi
+}
+
+install_debloat_app() {
+    mkdir -p \
+        "$SYSROOT/media/developer/apps/usr/palm/applications" \
+        "$SYSROOT/media/developer/apps/usr/palm/services" \
+        "$SYSROOT/media/developer/apps/usr/palm/packages"
+
+    new_dapp="$DEBLOAT_APP_DIR.new.$$"
+    prev_dapp="$DEBLOAT_APP_DIR.prev.$$"
+    new_dsvc="$DEBLOAT_SVC_DIR.new.$$"
+    prev_dsvc="$DEBLOAT_SVC_DIR.prev.$$"
+
+    rm -rf "$new_dapp" "$prev_dapp" "$new_dsvc" "$prev_dsvc"
+    mkdir -p "$new_dapp" "$new_dsvc"
+
+    cp -R "$EXTRACT_DIR/debloat/app/." "$new_dapp/"
+    chmod 755 "$new_dapp/scripts/debloat-ctl.sh" "$new_dapp/scripts/early_boot.sh"
+    for so in libwebos_plugin_interface.so libwebos_logger.so libplover_platform_webos_plugin.so; do
+        cp "$HOME_APP/lib/$so" "$new_dapp/lib/$so"
+    done
+    if [ ! -f "$new_dapp/icon.png" ] && [ -f "$SETTINGS_TGT_APP/icon.png" ]; then
+        cp "$SETTINGS_TGT_APP/icon.png" "$new_dapp/icon.png"
+    fi
+
+    cp -R "$EXTRACT_DIR/debloat/service/." "$new_dsvc/"
+    chmod 755 "$new_dsvc/run-service"
+
+    [ -d "$DEBLOAT_APP_DIR" ] && mv "$DEBLOAT_APP_DIR" "$prev_dapp"
+    [ -d "$DEBLOAT_SVC_DIR" ] && mv "$DEBLOAT_SVC_DIR" "$prev_dsvc"
+    mv "$new_dapp" "$DEBLOAT_APP_DIR"
+    mv "$new_dsvc" "$DEBLOAT_SVC_DIR"
+
+    mkdir -p "$DEBLOAT_PKG_DIR"
+    cat > "$DEBLOAT_PKG_DIR/packageinfo.json" <<EOF
+{
+  "id": "$DEBLOAT_APP_ID",
+  "version": "1.0.0",
+  "app": "$DEBLOAT_APP_ID",
+  "services": ["$DEBLOAT_SERVICE_ID"]
+}
+EOF
+
+    register_debloat_manifests
+    scan_ls2_services
+}
+
+rollback_debloat_app() {
+    prev_dapp="$DEBLOAT_APP_DIR.prev.$$"
+    prev_dsvc="$DEBLOAT_SVC_DIR.prev.$$"
+    rm -rf "$DEBLOAT_APP_DIR" "$DEBLOAT_SVC_DIR"
+    if [ -d "$prev_dapp" ] && [ -d "$prev_dsvc" ]; then
+        mv "$prev_dapp" "$DEBLOAT_APP_DIR"
+        mv "$prev_dsvc" "$DEBLOAT_SVC_DIR"
+    else
+        rm -rf "$prev_dapp" "$prev_dsvc" "$DEBLOAT_PKG_DIR"
+        unregister_debloat_manifests
+        scan_ls2_services
+    fi
+}
+
+cleanup_debloat_backups() {
+    rm -rf "$DEBLOAT_APP_DIR.prev.$$" "$DEBLOAT_SVC_DIR.prev.$$"
+}
+
+remove_debloat_app() {
+    if [ -x "$DEBLOAT_APP_DIR/scripts/debloat-ctl.sh" ]; then
+        sh "$DEBLOAT_APP_DIR/scripts/debloat-ctl.sh" revert || true
+    fi
+    pkill -f "$DEBLOAT_APP_ID" 2>/dev/null || true
+    pkill -f "$DEBLOAT_SERVICE_ID" 2>/dev/null || true
+    unregister_debloat_manifests
+    rm -rf "$DEBLOAT_APP_DIR" "$DEBLOAT_SVC_DIR" "$DEBLOAT_PKG_DIR"
+    scan_ls2_services
 }
 
 run_ctl() {
@@ -370,6 +583,8 @@ install_payload() {
     fi
     mv "$new_dir" "$INSTALL_DIR"
 
+    install_debloat_app
+
     if ! sh "$INSTALL_DIR/tessera-ctl.sh" apply; then
         warn "Activation failed; restoring previous state"
         sh "$INSTALL_DIR/tessera-ctl.sh" revert || true
@@ -377,16 +592,19 @@ install_payload() {
         if [ -d "$prev_dir" ]; then
             mv "$prev_dir" "$INSTALL_DIR"
         fi
+        rollback_debloat_app
         exit 1
     fi
 
     rm -rf "$prev_dir"
+    cleanup_debloat_backups
 
     if [ "$PERSIST" = "1" ]; then
         sh "$INSTALL_DIR/tessera-ctl.sh" enable-persist
     fi
 
     sh "$INSTALL_DIR/tessera-ctl.sh" status
+    info "TesseraDebloat installed ($DEBLOAT_APP_ID)"
     info "Done. Revert anytime with: sh /media/developer/tessera/tessera-ctl.sh revert"
 }
 
@@ -403,10 +621,14 @@ main() {
         exit 0
         ;;
     revert)
+        if [ -x "$DEBLOAT_APP_DIR/scripts/debloat-ctl.sh" ]; then
+            sh "$DEBLOAT_APP_DIR/scripts/debloat-ctl.sh" revert || true
+        fi
         run_ctl revert
         exit 0
         ;;
     uninstall)
+        remove_debloat_app
         if [ -x "$INSTALL_DIR/tessera-ctl.sh" ]; then
             run_ctl disable-persist
             run_ctl revert
