@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout TesseraShell
+        uses: actions/checkout@v4
+        with:
+          path: TesseraShell
+
+      - name: Checkout TesseraHome
+        uses: actions/checkout@v4
+        with:
+          repository: TesseraShell/TesseraHome
+          ref: main
+          path: TesseraHome
+
+      - name: Checkout TesseraSettings
+        uses: actions/checkout@v4
+        with:
+          repository: TesseraShell/TesseraSettings
+          ref: main
+          path: TesseraSettings
+
+      - name: Set release version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Flutter 3.22.2 and armv7 gen_snapshot
+        run: |
+          cd TesseraHome
+          ./scripts/setup.sh
+
+      - name: Run Flutter tests
+        run: |
+          FLUTTER="$PWD/TesseraHome/sdk/bin/flutter"
+          (cd TesseraHome && "$FLUTTER" analyze && "$FLUTTER" test)
+          (cd TesseraSettings && "$FLUTTER" pub get && "$FLUTTER" analyze && "$FLUTTER" test)
+
+      - name: Run installer safety tests
+        run: |
+          cd TesseraShell
+          sh ./tests/test_install.sh
+
+      - name: Build and verify release bundle
+        run: |
+          cd TesseraShell
+          ./scripts/build-release.sh "${{ steps.version.outputs.tag }}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            TesseraShell/dist/tessera-webos25-${{ steps.version.outputs.tag }}.tar.gz
+            TesseraShell/dist/SHA256SUMS
+            TesseraShell/dist/manifest.json
